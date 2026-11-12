@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>IMPOSTOR — Juego de Fiesta y Deducción Social</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand" id="nav-brand" role="button" tabindex="0">
+          <span class="brand-badge">🕵️</span>
+          <div>
+            <h1 class="brand-title">IMPOSTOR</h1>
+            <p class="brand-subtitle">Deducción social y palabras secretas</p>
+          </div>
+        </div>
+        <nav class="topnav" aria-label="Navegación principal">
+          <button type="button" class="nav-btn active" data-nav="home">
+            🎮 Jugar
+          </button>
+          <button type="button" class="nav-btn" data-nav="words">
+            📚 Palabras
+          </button>
+          <button type="button" class="nav-btn" data-nav="stats">
+            🏆 Récords
+          </button>
+          <button
+            type="button"
+            class="theme-toggle-btn"
+            id="theme-toggle"
+            title="Cambiar entre modo claro y modo oscuro"
+            aria-label="Cambiar tema"
+          >
+            ☀️ Claro
+          </button>
+        </nav>
+      </header>
+
+      <main id="app-root" class="main-container"></main>
+
+      <div id="toast-container" class="toast-container" aria-live="polite"></div>
+    </div>
+
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
