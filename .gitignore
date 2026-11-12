@@ -1,0 +1,17 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build output
+dist/
+
+# SQLite runtime database files
+data/*.db
+data/*.db-shm
+data/*.db-wal
+
+# Environment & OS files
+.env
+.env.*
+.DS_Store
+*.log
