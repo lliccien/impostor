@@ -53,8 +53,10 @@ interface InternalRoom {
   categoryName: string;
   secretWordId: number | null;
   secretWord: string | null;
+  secretHint: string | null;
   impostorCount: number;
   hasMrWhite: boolean;
+  impostorHint: boolean;
   totalRounds: number;
   currentRound: number;
   turnOrder: number[]; // playerIds in round order
@@ -128,6 +130,7 @@ function buildPublicRoomState(room: InternalRoom): PublicRoomState {
     categoryName: room.categoryName,
     impostorCount: room.impostorCount,
     hasMrWhite: room.hasMrWhite,
+    impostorHint: room.impostorHint,
     totalRounds: room.totalRounds,
     currentRound: room.currentRound,
     currentTurnPlayerId: room.currentTurnPlayerId,
@@ -164,7 +167,8 @@ function buildRoleSecretForPlayer(
     playerName: player.name,
     role: player.role,
     categoryName: room.categoryName,
-    secretWord: player.role === 'civil' ? room.secretWord : null
+    secretWord: player.role === 'civil' ? room.secretWord : null,
+    hint: player.role === 'impostor' && room.impostorHint ? room.secretHint : null
   };
 }
 
@@ -355,8 +359,10 @@ export function setupSocketServer(
           categoryName: resolveCategoryLabel(categoryId),
           secretWordId: null,
           secretWord: null,
+          secretHint: null,
           impostorCount: Math.max(1, Math.min(Number(payload.impostorCount) || 1, 3)),
           hasMrWhite: Boolean(payload.hasMrWhite),
+          impostorHint: payload.impostorHint !== false,
           totalRounds: Math.max(1, Math.min(Number(payload.totalRounds) || 3, 8)),
           currentRound: 0,
           turnOrder: [],
@@ -565,6 +571,7 @@ export function setupSocketServer(
       room.categoryName = resolveCategoryLabel(room.categoryId);
       room.impostorCount = Math.max(1, Math.min(Number(payload.impostorCount) || 1, 3));
       room.hasMrWhite = Boolean(payload.hasMrWhite);
+      room.impostorHint = payload.impostorHint ?? room.impostorHint;
       room.totalRounds = Math.max(1, Math.min(Number(payload.totalRounds) || 3, 8));
 
       emitRoomState(io, room);
@@ -645,6 +652,7 @@ export function setupSocketServer(
         room.categoryName = picked.categoryName;
         room.secretWordId = picked.wordId;
         room.secretWord = picked.word;
+        room.secretHint = picked.hint;
         room.impostorCount = clampedImpostors;
         room.hasMrWhite = effectiveMrWhite;
         room.currentRound = 1;
@@ -956,6 +964,7 @@ export function setupSocketServer(
       room.phase = 'lobby';
       room.secretWordId = null;
       room.secretWord = null;
+      room.secretHint = null;
       room.currentRound = 0;
       room.currentTurnPlayerId = null;
       room.pendingMrWhitePlayerId = null;

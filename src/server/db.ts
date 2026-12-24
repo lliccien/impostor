@@ -16,6 +16,7 @@ import {
   WordDifficulty,
   WordRecord
 } from '../../shared/types';
+import { INITIAL_SEED } from './seed';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DB_PATH = path.join(DATA_DIR, 'impostor.db');
@@ -29,101 +30,23 @@ export const db = new Database(DB_PATH);
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
 
-const INITIAL_SEED: Record<string, { word: string; difficulty: WordDifficulty }[]> = {
-  Comida: [
-    { word: 'Pizza', difficulty: 'facil' },
-    { word: 'Hamburguesa', difficulty: 'facil' },
-    { word: 'Paella', difficulty: 'media' },
-    { word: 'Tacos', difficulty: 'facil' },
-    { word: 'Sushi', difficulty: 'media' },
-    { word: 'Ceviche', difficulty: 'media' },
-    { word: 'Lasaña', difficulty: 'media' },
-    { word: 'Croissant', difficulty: 'media' },
-    { word: 'Helado', difficulty: 'facil' },
-    { word: 'Empanada', difficulty: 'facil' },
-    { word: 'Ramen', difficulty: 'dificil' },
-    { word: 'Guacamole', difficulty: 'media' }
-  ],
-  Animales: [
-    { word: 'Elefante', difficulty: 'facil' },
-    { word: 'Pingüino', difficulty: 'facil' },
-    { word: 'Camaleón', difficulty: 'media' },
-    { word: 'Ornitorrinco', difficulty: 'dificil' },
-    { word: 'Delfín', difficulty: 'facil' },
-    { word: 'Canguro', difficulty: 'facil' },
-    { word: 'Pulpo', difficulty: 'media' },
-    { word: 'Jirafa', difficulty: 'facil' },
-    { word: 'Murciélago', difficulty: 'media' },
-    { word: 'Koala', difficulty: 'media' },
-    { word: 'Tiburón', difficulty: 'facil' },
-    { word: 'Flamenco', difficulty: 'media' }
-  ],
-  Lugares: [
-    { word: 'Aeropuerto', difficulty: 'facil' },
-    { word: 'Biblioteca', difficulty: 'facil' },
-    { word: 'Hospital', difficulty: 'facil' },
-    { word: 'Casino', difficulty: 'media' },
-    { word: 'Submarino', difficulty: 'dificil' },
-    { word: 'Museo', difficulty: 'media' },
-    { word: 'Estadio', difficulty: 'facil' },
-    { word: 'Cementerio', difficulty: 'media' },
-    { word: 'Zoológico', difficulty: 'facil' },
-    { word: 'Crucero', difficulty: 'media' },
-    { word: 'Observatorio', difficulty: 'dificil' },
-    { word: 'Supermercado', difficulty: 'facil' }
-  ],
-  Deportes: [
-    { word: 'Fútbol', difficulty: 'facil' },
-    { word: 'Baloncesto', difficulty: 'facil' },
-    { word: 'Tenis', difficulty: 'facil' },
-    { word: 'Esgrima', difficulty: 'dificil' },
-    { word: 'Natación', difficulty: 'facil' },
-    { word: 'Boxeo', difficulty: 'media' },
-    { word: 'Surf', difficulty: 'media' },
-    { word: 'Voleibol', difficulty: 'facil' },
-    { word: 'Ciclismo', difficulty: 'media' },
-    { word: 'Patinaje', difficulty: 'media' },
-    { word: 'Golf', difficulty: 'media' },
-    { word: 'Escalada', difficulty: 'dificil' }
-  ],
-  Profesiones: [
-    { word: 'Astronauta', difficulty: 'media' },
-    { word: 'Bombero', difficulty: 'facil' },
-    { word: 'Detective', difficulty: 'media' },
-    { word: 'Arquitecto', difficulty: 'media' },
-    { word: 'Veterinario', difficulty: 'facil' },
-    { word: 'Chef', difficulty: 'facil' },
-    { word: 'Piloto', difficulty: 'facil' },
-    { word: 'Arqueólogo', difficulty: 'dificil' },
-    { word: 'Cirujano', difficulty: 'media' },
-    { word: 'Fotógrafo', difficulty: 'facil' },
-    { word: 'Juez', difficulty: 'media' },
-    { word: 'Relojero', difficulty: 'dificil' }
-  ],
-  Tecnología: [
-    { word: 'Smartphone', difficulty: 'facil' },
-    { word: 'Satélite', difficulty: 'media' },
-    { word: 'Impresora 3D', difficulty: 'media' },
-    { word: 'Dron', difficulty: 'facil' },
-    { word: 'Microchip', difficulty: 'dificil' },
-    { word: 'Realidad Virtual', difficulty: 'media' },
-    { word: 'Robot', difficulty: 'facil' },
-    { word: 'Cámara Web', difficulty: 'facil' },
-    { word: 'Auriculares', difficulty: 'facil' },
-    { word: 'Servidor', difficulty: 'dificil' },
-    { word: 'Teclado', difficulty: 'facil' },
-    { word: 'Batería Solar', difficulty: 'dificil' }
-  ]
-};
-
 export function initDatabase(): void {
   const schemaSql = fs.readFileSync(SCHEMA_PATH, 'utf-8');
   db.exec(schemaSql);
 
+  // Migración: las bases creadas antes de las pistas no tienen la columna
+  const wordColumns = db.prepare('PRAGMA table_info(words)').all() as { name: string }[];
+  if (!wordColumns.some((c) => c.name === 'hint')) {
+    db.exec('ALTER TABLE words ADD COLUMN hint TEXT');
+  }
+
   const insertCategory = db.prepare('INSERT OR IGNORE INTO categories (name) VALUES (?)');
   const getCategory = db.prepare('SELECT id FROM categories WHERE name = ?');
   const insertWord = db.prepare(
-    'INSERT OR IGNORE INTO words (category_id, word, difficulty) VALUES (?, ?, ?)'
+    'INSERT OR IGNORE INTO words (category_id, word, difficulty, hint) VALUES (?, ?, ?, ?)'
+  );
+  const fillHint = db.prepare(
+    'UPDATE words SET hint = ? WHERE category_id = ? AND word = ? AND hint IS NULL'
   );
 
   const seedTx = db.transaction(() => {
@@ -132,7 +55,8 @@ export function initDatabase(): void {
       const row = getCategory.get(categoryName) as { id: number } | undefined;
       if (!row) continue;
       for (const item of words) {
-        insertWord.run(row.id, item.word, item.difficulty);
+        insertWord.run(row.id, item.word, item.difficulty, item.hint);
+        fillHint.run(item.hint, row.id, item.word);
       }
     }
   });
@@ -205,7 +129,7 @@ export function listWords(categoryId?: number): WordRecord[] {
   if (categoryId) {
     return db
       .prepare(
-        `SELECT w.id, w.category_id, c.name as category_name, w.word, w.difficulty
+        `SELECT w.id, w.category_id, c.name as category_name, w.word, w.difficulty, w.hint
          FROM words w
          JOIN categories c ON c.id = w.category_id
          WHERE w.category_id = ?
@@ -215,7 +139,7 @@ export function listWords(categoryId?: number): WordRecord[] {
   }
   return db
     .prepare(
-      `SELECT w.id, w.category_id, c.name as category_name, w.word, w.difficulty
+      `SELECT w.id, w.category_id, c.name as category_name, w.word, w.difficulty, w.hint
        FROM words w
        JOIN categories c ON c.id = w.category_id
        ORDER BY c.name COLLATE NOCASE ASC, w.word COLLATE NOCASE ASC`
@@ -226,7 +150,8 @@ export function listWords(categoryId?: number): WordRecord[] {
 export function createWord(
   categoryId: number,
   rawWord: string,
-  difficulty: WordDifficulty = 'media'
+  difficulty: WordDifficulty = 'media',
+  rawHint?: string
 ): WordRecord {
   const word = rawWord.trim();
   if (!word) throw new Error('La palabra es obligatoria');
@@ -235,12 +160,12 @@ export function createWord(
     : 'media';
 
   const info = db
-    .prepare('INSERT INTO words (category_id, word, difficulty) VALUES (?, ?, ?)')
-    .run(categoryId, word, validDiff);
+    .prepare('INSERT INTO words (category_id, word, difficulty, hint) VALUES (?, ?, ?, ?)')
+    .run(categoryId, word, validDiff, rawHint?.trim() || null);
 
   return db
     .prepare(
-      `SELECT w.id, w.category_id, c.name as category_name, w.word, w.difficulty
+      `SELECT w.id, w.category_id, c.name as category_name, w.word, w.difficulty, w.hint
        FROM words w
        JOIN categories c ON c.id = w.category_id
        WHERE w.id = ?`
@@ -258,6 +183,7 @@ export function pickRandomCategoryAndWord(preferredCategoryId: number | null): {
   categoryName: string;
   wordId: number;
   word: string;
+  hint: string | null;
 } {
   let categoryRow: { id: number; name: string } | undefined;
 
@@ -288,8 +214,8 @@ export function pickRandomCategoryAndWord(preferredCategoryId: number | null): {
   }
 
   const wordRow = db
-    .prepare('SELECT id, word FROM words WHERE category_id = ? ORDER BY RANDOM() LIMIT 1')
-    .get(categoryRow.id) as { id: number; word: string } | undefined;
+    .prepare('SELECT id, word, hint FROM words WHERE category_id = ? ORDER BY RANDOM() LIMIT 1')
+    .get(categoryRow.id) as { id: number; word: string; hint: string | null } | undefined;
 
   if (!wordRow) {
     throw new Error('No se encontró palabra para la categoría seleccionada');
@@ -299,7 +225,8 @@ export function pickRandomCategoryAndWord(preferredCategoryId: number | null): {
     categoryId: categoryRow.id,
     categoryName: categoryRow.name,
     wordId: wordRow.id,
-    word: wordRow.word
+    word: wordRow.word,
+    hint: wordRow.hint
   };
 }
 

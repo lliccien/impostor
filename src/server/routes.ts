@@ -129,12 +129,17 @@ apiRouter.get('/words', (req: Request, res: Response) => {
 
 apiRouter.post('/words', (req: Request, res: Response) => {
   try {
-    const { categoryId, word, difficulty } = req.body;
+    const { categoryId, word, difficulty, hint } = req.body;
     if (!categoryId || !word || typeof word !== 'string') {
       res.status(400).json({ error: 'categoryId y word son obligatorios' });
       return;
     }
-    const created = createWord(Number(categoryId), word, difficulty as WordDifficulty);
+    const created = createWord(
+      Number(categoryId),
+      word,
+      difficulty as WordDifficulty,
+      typeof hint === 'string' ? hint : undefined
+    );
     res.status(201).json(created);
   } catch (err: any) {
     res.status(400).json({ error: err.message });
@@ -218,6 +223,7 @@ apiRouter.post('/local-games', (req: Request, res: Response) => {
       categoryName: picked.categoryName,
       secretWordId: picked.wordId,
       secretWord: picked.word,
+      hint: body.impostorHint !== false ? picked.hint : null,
       impostorCount,
       hasMrWhite,
       totalRounds,

@@ -9,18 +9,19 @@ Full-stack en TypeScript con Express, Socket.IO, SQLite y Vite.
 - **Modo local:** de 3 a 16 jugadores pasándose un mismo dispositivo, con pantalla de transición antes de revelar cada rol.
 - **Modo en línea:** salas en tiempo real (hasta 16 jugadores) con código corto o enlace directo (`/?room=CÓDIGO`). Cada jugador ve su rol desde su propio dispositivo y puede reconectarse.
 - **Rol opcional Sr. Blanco.**
+- **Pista para impostores:** ven una palabra relacionada con la secreta. Viene activada y se puede desactivar al configurar la partida.
 - **Palabras personalizadas:** gestión de categorías, palabras y jugadores desde la interfaz.
 - **Récords:** ranking, rachas, victorias por rol e historial de las últimas 20 partidas.
 - **Tema claro y oscuro.**
 
-De inicio se cargan 6 categorías con 12 palabras cada una: Comida, Animales, Lugares, Deportes, Profesiones y Tecnología.
+De inicio se cargan 6 categorías con 100 palabras cada una: Comida, Animales, Lugares, Deportes, Profesiones y Tecnología.
 
 ## Cómo se juega
 
 | Rol | Qué sabe | Cómo gana |
 | --- | --- | --- |
 | **Civil** | La categoría y la palabra secreta | Expulsando a todos los impostores |
-| **Impostor** | Solo la categoría | Igualando o superando en número a los civiles, o sobreviviendo hasta la última ronda |
+| **Impostor** | La categoría y, si está activada, una pista | Igualando o superando en número a los civiles, o sobreviviendo hasta la última ronda |
 | **Sr. Blanco** | La categoría, pero no la palabra | Adivinando la palabra cuando es expulsado |
 
 1. Cada jugador mira su rol en secreto.
@@ -98,7 +99,8 @@ Crea un servicio de tipo Docker Compose apuntando a este repositorio y asigna el
 │       ├── index.ts    # Express, Socket.IO y archivos estáticos
 │       ├── routes.ts   # API REST
 │       ├── socket.ts   # Salas y lógica del modo en línea
-│       └── db.ts       # SQLite, datos iniciales y estadísticas
+│       ├── db.ts       # SQLite y estadísticas
+│       └── seed.ts     # Palabras y pistas iniciales
 ├── schema.sql          # Esquema de la base de datos
 ├── Dockerfile
 └── docker-compose.yml

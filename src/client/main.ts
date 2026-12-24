@@ -101,6 +101,7 @@ let localCategoryId: number | null = null;
 let localImpostorCount = 1;
 let localHasMrWhite = false;
 let localTotalRounds = 3;
+let localImpostorHint = true;
 let localPlayState: LocalPlayState | null = null;
 
 // Online mode state
@@ -144,6 +145,10 @@ function roleLabel(role: PlayerRole): string {
 
 function roleBadgeHtml(role: PlayerRole): string {
   return `<span class="badge badge-${role}">${roleLabel(role)}</span>`;
+}
+
+function hintHtml(hint: string | null): string {
+  return hint ? `<p style="margin-top: 6px;">💡 Pista: <strong>${escapeHtml(hint)}</strong></p>` : '';
 }
 
 function winnerLabel(winner: WinnerSide): string {
@@ -270,16 +275,17 @@ function setActiveTab(tab: NavTab): void {
   if (tab === 'words') {
     Promise.all([
       apiFetch<CategoryRecord[]>('/api/categories'),
-      apiFetch<WordRecord[]>(
-        selectedWordCategoryFilter
-          ? `/api/words?categoryId=${selectedWordCategoryFilter}`
-          : '/api/words'
-      ),
       apiFetch<PlayerRecord[]>('/api/players')
-    ]).then(([cats, wds, pls]) => {
+    ]).then(async ([cats, pls]) => {
       categories = cats;
-      wordsList = wds;
       savedPlayers = pls;
+      // Se muestra una categoría a la vez
+      if (!cats.some((c) => c.id === selectedWordCategoryFilter)) {
+        selectedWordCategoryFilter = cats[0]?.id;
+      }
+      wordsList = selectedWordCategoryFilter
+        ? await apiFetch<WordRecord[]>(`/api/words?categoryId=${selectedWordCategoryFilter}`)
+        : [];
       render();
     });
     return;
@@ -553,6 +559,13 @@ function renderLocalSetupView(): void {
         </label>
       </div>
 
+      <div class="form-group">
+        <label class="checkbox-row">
+          <input type="checkbox" id="local-hint" ${localImpostorHint ? 'checked' : ''} />
+          <span><strong>Dar pista a los impostores</strong> — Ven una palabra relacionada con la secreta.</span>
+        </label>
+      </div>
+
       <button class="btn btn-primary btn-block" id="btn-start-local-game" ${
         localSetupPlayers.length < 3 ? 'disabled' : ''
       }>
@@ -618,6 +631,10 @@ function renderLocalSetupView(): void {
     localHasMrWhite = (e.target as HTMLInputElement).checked;
   });
 
+  document.getElementById('local-hint')?.addEventListener('change', (e) => {
+    localImpostorHint = (e.target as HTMLInputElement).checked;
+  });
+
   document.getElementById('btn-start-local-game')?.addEventListener('click', async () => {
     try {
       const session = await apiFetch<LocalGameSession>('/api/local-games', {
@@ -627,6 +644,7 @@ function renderLocalSetupView(): void {
           categoryId: localCategoryId,
           impostorCount: localImpostorCount,
           hasMrWhite: localHasMrWhite,
+          impostorHint: localImpostorHint,
           totalRounds: localTotalRounds
         })
       });
@@ -722,6 +740,7 @@ function renderLocalPlayView(): void {
         <div class="secret-word-box">
           <div style="font-size: 0.76rem; text-transform: uppercase; color: #fca5a5;">No conoces la palabra secreta</div>
           <div class="secret-word-value" style="color: #f87171;">🕵️ IMPOSTOR</div>
+          ${hintHtml(session.hint)}
         </div>
         <p class="section-desc">Escucha las pistas de los demás, finge que conoces la palabra y evita que te descubran.</p>
       `;
@@ -1248,6 +1267,13 @@ function renderOnlineCreateView(): void {
           </label>
         </div>
 
+        <div class="form-group">
+          <label class="checkbox-row">
+            <input type="checkbox" id="online-hint" checked />
+            <span><strong>Dar pista a los impostores</strong> — Ven una palabra relacionada con la secreta.</span>
+          </label>
+        </div>
+
         <button type="submit" class="btn btn-primary btn-block">⚡ Crear Sala y Generar Código</button>
       </form>
     </section>
@@ -1270,6 +1296,8 @@ function renderOnlineCreateView(): void {
     );
     const hasMrWhite = (document.getElementById('online-mrwhite') as HTMLInputElement).checked;
 
+    const impostorHint = (document.getElementById('online-hint') as HTMLInputElement).checked;
+
     socket.emit(
       'room:create',
       {
@@ -1277,6 +1305,7 @@ function renderOnlineCreateView(): void {
         categoryId: catVal ? Number(catVal) : null,
         impostorCount,
         hasMrWhite,
+        impostorHint,
         totalRounds
       },
       (res) => {
@@ -1413,6 +1442,7 @@ function renderPrivateRoleBannerHtml(): string {
       <div class="secret-word-box">
         <div style="font-size: 0.75rem; text-transform: uppercase; color: #fca5a5;">No tienes palabra secreta</div>
         <div class="secret-word-value" style="color: #f87171;">🕵️ ERES IMPOSTOR</div>
+        ${hintHtml(myRoleSecret.hint)}
       </div>
     `;
   } else {
@@ -1473,7 +1503,9 @@ function renderOnlineRoomView(): void {
           </div>
           <span class="badge badge-neutral">Categoría: ${escapeHtml(state.categoryName)} · ${
       state.impostorCount
-    } Impostor(es) ${state.hasMrWhite ? '+ Sr. Blanco' : ''}</span>
+    } Impostor(es) ${state.hasMrWhite ? '+ Sr. Blanco' : ''} · ${
+      state.impostorHint ? 'Con pista' : 'Sin pista'
+    }</span>
         </div>
 
         <div class="players-grid">
@@ -1896,6 +1928,10 @@ function renderWordsAndCategoriesView(): void {
             <label for="new-word-text">Palabra</label>
             <input type="text" id="new-word-text" placeholder="Ej. Telescopio" required maxlength="40" />
           </div>
+          <div class="form-group">
+            <label for="new-word-hint">Pista para impostores (opcional)</label>
+            <input type="text" id="new-word-hint" placeholder="Ej. Estrellas" maxlength="40" />
+          </div>
           <button type="submit" class="btn btn-primary btn-sm">➕ Guardar Palabra</button>
         </form>
       </div>
@@ -1903,7 +1939,6 @@ function renderWordsAndCategoriesView(): void {
       <div class="section-header" style="margin-top: 20px;">
         <h3>Palabras registradas (${wordsList.length})</h3>
         <select id="filter-word-category" style="max-width: 240px;">
-          <option value="">Todas las categorías (${categories.length})</option>
           ${categories
             .map(
               (c) =>
@@ -1923,7 +1958,7 @@ function renderWordsAndCategoriesView(): void {
               <strong>${escapeHtml(w.word)}</strong>
               <small style="opacity:0.75;">(${escapeHtml(w.category_name || '')} · ${
               w.difficulty
-            })</small>
+            }${w.hint ? ` · 💡 ${escapeHtml(w.hint)}` : ''})</small>
               <button type="button" class="delete-word-btn" data-id="${w.id}" title="Eliminar palabra">×</button>
             </span>
           `
@@ -1987,10 +2022,11 @@ function renderWordsAndCategoriesView(): void {
       .value as WordDifficulty;
     const word = (document.getElementById('new-word-text') as HTMLInputElement).value.trim();
     if (!word) return;
+    const hint = (document.getElementById('new-word-hint') as HTMLInputElement).value.trim();
     try {
       await apiFetch('/api/words', {
         method: 'POST',
-        body: JSON.stringify({ categoryId, word, difficulty })
+        body: JSON.stringify({ categoryId, word, difficulty, hint })
       });
       showToast(`Palabra "${word}" añadida`, 'success');
       setActiveTab('words');
@@ -2001,7 +2037,7 @@ function renderWordsAndCategoriesView(): void {
 
   document.getElementById('filter-word-category')?.addEventListener('change', (e) => {
     const val = (e.target as HTMLSelectElement).value;
-    selectedWordCategoryFilter = val ? Number(val) : undefined;
+    selectedWordCategoryFilter = Number(val);
     setActiveTab('words');
   });
 

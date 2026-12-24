@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS words (
   category_id INTEGER NOT NULL,
   word TEXT NOT NULL,
   difficulty TEXT NOT NULL DEFAULT 'media' CHECK (difficulty IN ('facil', 'media', 'dificil')),
+  hint TEXT,
   UNIQUE(category_id, word),
   FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE CASCADE
 );

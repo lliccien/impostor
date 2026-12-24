@@ -31,6 +31,7 @@ export interface WordRecord {
   category_name?: string;
   word: string;
   difficulty: WordDifficulty;
+  hint: string | null;
 }
 
 export interface ClueItem {
@@ -74,6 +75,7 @@ export interface PublicRoomState {
   categoryName: string;
   impostorCount: number;
   hasMrWhite: boolean;
+  impostorHint: boolean;
   totalRounds: number;
   currentRound: number;
   currentTurnPlayerId: number | null;
@@ -93,6 +95,7 @@ export interface RoleSecretPayload {
   role: PlayerRole;
   categoryName: string;
   secretWord: string | null; // null for impostor and mr_white
+  hint: string | null; // only for impostor, when enabled
 }
 
 export interface RoundResultPayload {
@@ -147,6 +150,7 @@ export interface RoomCreatePayload {
   categoryId: number | null; // null means random
   impostorCount: number;
   hasMrWhite: boolean;
+  impostorHint?: boolean; // default true
   totalRounds: number;
   sessionToken?: string;
 }
@@ -193,6 +197,7 @@ export interface ClientToServerEvents {
       categoryId: number | null;
       impostorCount: number;
       hasMrWhite: boolean;
+      impostorHint?: boolean;
       totalRounds: number;
     },
     callback: (res: BasicAckResponse) => void
@@ -226,6 +231,7 @@ export interface LocalGameCreateRequest {
   categoryId: number | null;
   impostorCount: number;
   hasMrWhite: boolean;
+  impostorHint?: boolean; // default true
   totalRounds: number;
 }
 
@@ -245,6 +251,7 @@ export interface LocalGameSession {
   categoryName: string;
   secretWordId: number;
   secretWord: string;
+  hint: string | null; // null when disabled or the word has no hint
   impostorCount: number;
   hasMrWhite: boolean;
   totalRounds: number;
