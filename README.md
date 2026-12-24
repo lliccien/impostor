@@ -26,7 +26,7 @@ De inicio se cargan 6 categorías con 100 palabras cada una: Comida, Animales, L
 | **Sr. Blanco** | La categoría, pero no la palabra | Adivinando la palabra cuando es expulsado |
 
 1. Cada jugador mira su rol en secreto.
-2. Por turnos, cada uno da una pista relacionada con la palabra.
+2. Por turnos, cada uno da una pista relacionada con la palabra: en voz alta en el modo local y escrita en el modo en línea.
 3. Se vota a un sospechoso. En caso de empate no se expulsa a nadie.
 4. Se repiten las rondas hasta que un bando gana.
 
@@ -123,7 +123,6 @@ La base de datos se crea automáticamente en `data/impostor.db`. El servidor bus
 | `GET` `POST` | `/api/words` | Listar (`?categoryId=`) y crear palabras |
 | `DELETE` | `/api/words/:id` | Eliminar una palabra |
 | `POST` | `/api/local-games` | Crear una partida local |
-| `POST` | `/api/local-games/:id/clues` | Registrar una pista |
 | `POST` | `/api/local-games/:id/votes` | Registrar los votos de una ronda |
 | `POST` | `/api/local-games/:id/eliminate` | Marcar un jugador como expulsado |
 | `POST` | `/api/local-games/:id/mr-white-guess` | Comprobar la palabra de Sr. Blanco |

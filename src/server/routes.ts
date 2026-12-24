@@ -19,7 +19,6 @@ import {
   markPlayerEliminatedInDb,
   normalizeText,
   pickRandomCategoryAndWord,
-  recordClueInDb,
   recordVoteInDb
 } from './db';
 import {
@@ -233,21 +232,6 @@ apiRouter.post('/local-games', (req: Request, res: Response) => {
     };
 
     res.status(201).json(session);
-  } catch (err: any) {
-    res.status(400).json({ error: err.message });
-  }
-});
-
-apiRouter.post('/local-games/:id/clues', (req: Request, res: Response) => {
-  try {
-    const gameId = Number(req.params.id);
-    const { roundNumber, playerId, clueText } = req.body;
-    if (!playerId || !clueText || typeof clueText !== 'string') {
-      res.status(400).json({ error: 'playerId y clueText son requeridos' });
-      return;
-    }
-    const item = recordClueInDb(gameId, Number(roundNumber) || 1, Number(playerId), clueText);
-    res.status(201).json(item);
   } catch (err: any) {
     res.status(400).json({ error: err.message });
   }

@@ -41,9 +41,6 @@ interface LocalPlayState {
   phase: LocalPlayPhase;
   revealIndex: number;
   currentRound: number;
-  turnOrder: number[]; // playerIds
-  turnIndex: number;
-  clues: ClueItem[];
   votes: VoteItem[];
   votingIndex: number;
   currentRoundVotes: { voterId: number; targetId: number }[];
@@ -717,15 +714,11 @@ function renderLocalSetupView(): void {
         })
       });
 
-      const turnOrder = session.players.map((p) => p.playerId);
       localPlayState = {
         session,
         phase: 'pass_device',
         revealIndex: 0,
         currentRound: 1,
-        turnOrder,
-        turnIndex: 0,
-        clues: [],
         votes: [],
         votingIndex: 0,
         currentRoundVotes: [],
@@ -849,7 +842,6 @@ function renderLocalPlayView(): void {
     document.getElementById('btn-local-hide-and-next')?.addEventListener('click', () => {
       if (isLast) {
         st.phase = 'clues';
-        st.turnIndex = 0;
         st.deadline = localRoundMinutes === null ? null : Date.now() + localRoundMinutes * 60_000;
       } else {
         st.revealIndex += 1;
@@ -860,97 +852,27 @@ function renderLocalPlayView(): void {
     return;
   }
 
-  // 3. Clues Phase
+  // 3. Clues Phase: las pistas se dicen en voz alta
   if (st.phase === 'clues') {
-    const alivePlayers = getLocalAlivePlayers(st);
-    const currentTurnPlayer = alivePlayers[st.turnIndex];
-    const currentRoundClues = st.clues.filter((c) => c.round_number === st.currentRound);
-
     appRoot.innerHTML = `
-      <section class="card">
-        <div class="section-header">
-          <div>
-            <span class="badge badge-neutral">Ronda ${st.currentRound} de ${session.totalRounds} · Fase de Pistas</span>
-            <h2 class="section-title" style="margin-top: 6px;">Categoría: ${escapeHtml(
-              session.categoryName
-            )}</h2>
-          </div>
-          <button class="btn btn-secondary btn-sm" id="btn-skip-to-voting">Ir directo a Votación →</button>
-        </div>
+      <section class="card" style="text-align: center;">
+        <span class="badge badge-neutral">Ronda ${st.currentRound} de ${session.totalRounds} · Fase de Pistas</span>
+        <h2 class="section-title" style="margin-top: 10px;">Categoría: ${escapeHtml(
+          session.categoryName
+        )}</h2>
+        <p class="section-desc" style="margin: 8px auto 20px;">🎙️ Digan sus pistas en voz alta.</p>
 
         ${clockHtml(st.deadline)}
 
-        <div class="card" style="background: var(--bg-secondary); margin-bottom: 16px;">
-          <p style="font-size: 0.85rem; color: var(--text-muted);">Turno de dar pista (${
-            st.turnIndex + 1
-          } de ${alivePlayers.length}):</p>
-          <h3 style="font-size: 1.4rem; margin: 4px 0 12px;">🎙️ ${escapeHtml(
-            currentTurnPlayer.name
-          )}</h3>
-          <form id="form-local-clue" class="form-row" style="align-items: center;">
-            <input type="text" id="input-local-clue" placeholder="Escribe la pista que dijo ${escapeHtml(
-              currentTurnPlayer.name
-            )}..." required maxlength="60" autofocus />
-            <button type="submit" class="btn btn-primary">Guardar Pista</button>
-          </form>
-        </div>
-
-        <h4 style="margin-bottom: 8px;">Pistas de esta ronda (${currentRoundClues.length})</h4>
-        <div class="clue-feed">
-          ${
-            currentRoundClues.length === 0
-              ? `<p class="section-desc">Aún no se han registrado pistas en esta ronda.</p>`
-              : currentRoundClues
-                  .map(
-                    (c) => `
-                  <div class="clue-bubble">
-                    <strong>${escapeHtml(c.player_name)}</strong>
-                    <span>"${escapeHtml(c.clue_text)}"</span>
-                  </div>
-                `
-                  )
-                  .join('')
-          }
-        </div>
+        <button class="btn btn-primary btn-block" id="btn-go-voting">Ir a votación →</button>
       </section>
     `;
 
-    document.getElementById('btn-skip-to-voting')?.addEventListener('click', () => {
+    document.getElementById('btn-go-voting')?.addEventListener('click', () => {
       st.phase = 'voting';
       st.votingIndex = 0;
       st.currentRoundVotes = [];
       render();
-    });
-
-    document.getElementById('form-local-clue')?.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const input = document.getElementById('input-local-clue') as HTMLInputElement;
-      const clueText = input.value.trim();
-      if (!clueText) return;
-
-      try {
-        const saved = await apiFetch<ClueItem>(`/api/local-games/${session.gameId}/clues`, {
-          method: 'POST',
-          body: JSON.stringify({
-            roundNumber: st.currentRound,
-            playerId: currentTurnPlayer.playerId,
-            clueText
-          })
-        });
-        st.clues.push(saved);
-        if (st.phase !== 'clues') return; // el tiempo se agotó mientras se guardaba
-
-        if (st.turnIndex + 1 >= alivePlayers.length) {
-          st.phase = 'voting';
-          st.votingIndex = 0;
-          st.currentRoundVotes = [];
-        } else {
-          st.turnIndex += 1;
-        }
-        render();
-      } catch (err: any) {
-        showToast(err.message || 'Error guardando pista', 'warning');
-      }
     });
     return;
   }
@@ -1216,7 +1138,6 @@ function renderLocalPlayView(): void {
         }
       } else {
         st.currentRound += 1;
-        st.turnIndex = 0;
         if (localRoundMinutes === null) {
           st.phase = 'clues';
         } else {
