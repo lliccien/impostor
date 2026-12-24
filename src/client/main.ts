@@ -97,7 +97,7 @@ let savedPlayers: PlayerRecord[] = [];
 let statsData: StatsApiResponse | null = null;
 
 // Local mode setup state
-let localSetupPlayers: string[] = ['Ana', 'Carlos', 'Sofía', 'Mateo'];
+let localSetupPlayers: string[] = ['Ana', 'Maria', 'Jingle', 'Ludwring'];
 let localCategoryId: number | null = null;
 let localImpostorCount = 1;
 let localHasMrWhite = false;
