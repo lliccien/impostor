@@ -59,6 +59,10 @@ interface InternalRoom {
   impostorHint: boolean;
   totalRounds: number;
   currentRound: number;
+  roundMinutes: number | null;
+  roundEndsAt: number | null;
+  roundTimer: NodeJS.Timeout | null;
+  seenCards: Set<number>;
   turnOrder: number[]; // playerIds in round order
   currentTurnPlayerId: number | null;
   pendingMrWhitePlayerId: number | null;
@@ -99,6 +103,17 @@ function resolveCategoryLabel(categoryId: number | null): string {
   return found ? found.name : 'Aleatoria';
 }
 
+function parseRoundMinutes(value: unknown): number | null {
+  if (value === null) return null;
+  return Math.max(1, Math.min(Math.round(Number(value)) || 3, 15));
+}
+
+function clearRoundTimer(room: InternalRoom): void {
+  if (room.roundTimer) clearTimeout(room.roundTimer);
+  room.roundTimer = null;
+  room.roundEndsAt = null;
+}
+
 function buildPublicRoomState(room: InternalRoom): PublicRoomState {
   const isFinished = room.status === 'finished';
   const playersList: PublicRoomPlayer[] = Array.from(room.players.values()).map((p) => {
@@ -110,7 +125,8 @@ function buildPublicRoomState(room: InternalRoom): PublicRoomState {
       isEliminated: p.isEliminated,
       eliminatedRound: p.eliminatedRound,
       hasSubmittedClue: room.roundCluesSubmitted.has(p.playerId),
-      hasVoted: room.roundVotesSubmitted.has(p.playerId)
+      hasVoted: room.roundVotesSubmitted.has(p.playerId),
+      hasSeenCard: room.seenCards.has(p.playerId)
     };
     if (isFinished || p.isEliminated) {
       item.revealedRole = p.role;
@@ -132,6 +148,8 @@ function buildPublicRoomState(room: InternalRoom): PublicRoomState {
     hasMrWhite: room.hasMrWhite,
     impostorHint: room.impostorHint,
     totalRounds: room.totalRounds,
+    roundMinutes: room.roundMinutes,
+    timeLeftMs: room.roundEndsAt === null ? null : Math.max(0, room.roundEndsAt - Date.now()),
     currentRound: room.currentRound,
     currentTurnPlayerId: room.currentTurnPlayerId,
     pendingMrWhitePlayerId: room.pendingMrWhitePlayerId,
@@ -179,7 +197,7 @@ function getAlivePlayers(room: InternalRoom): InternalRoomPlayer[] {
 function computeNextTurnPlayerId(room: InternalRoom): number | null {
   for (const pid of room.turnOrder) {
     const p = room.players.get(pid);
-    if (p && !p.isEliminated && !room.roundCluesSubmitted.has(pid)) {
+    if (p && p.isConnected && !p.isEliminated && !room.roundCluesSubmitted.has(pid)) {
       return pid;
     }
   }
@@ -256,6 +274,7 @@ function finalizeRoomGame(
   if (!room.gameId || !room.secretWord) return;
 
   finishGameInDb(room.gameId, winnerSide, mrWhiteGuessInfo?.playerId);
+  clearRoundTimer(room);
 
   room.status = 'finished';
   room.phase = 'finished';
@@ -306,17 +325,157 @@ function finalizeRoomGame(
   io.to(room.roomCode).emit('game:finished', summary);
 }
 
-function startNextRound(
-  io: Server<ClientToServerEvents, ServerToClientEvents>,
-  room: InternalRoom
-): void {
-  room.currentRound += 1;
+type IoServer = Server<ClientToServerEvents, ServerToClientEvents>;
+
+function openVoting(room: InternalRoom): void {
+  room.phase = 'voting';
+  room.currentTurnPlayerId = null;
+  room.roundVotesSubmitted.clear();
+}
+
+function openClues(io: IoServer, room: InternalRoom): void {
   room.phase = 'clues';
+  room.currentTurnPlayerId = computeNextTurnPlayerId(room);
+  if (room.roundMinutes !== null) {
+    const ms = room.roundMinutes * 60_000;
+    room.roundEndsAt = Date.now() + ms;
+    room.roundTimer = setTimeout(() => {
+      room.roundTimer = null;
+      // Al agotarse el tiempo se pasa a votar; la votación no tiene límite
+      if (room.phase === 'clues') openVoting(room);
+      emitRoomState(io, room);
+    }, ms);
+  }
+  emitRoomState(io, room);
+}
+
+// Con límite de tiempo, las pistas esperan a que los conectados vean su palabra
+function beginRound(io: IoServer, room: InternalRoom): void {
+  clearRoundTimer(room);
+  room.seenCards.clear();
   room.roundCluesSubmitted.clear();
   room.roundVotesSubmitted.clear();
   room.lastRoundResult = null;
-  room.currentTurnPlayerId = computeNextTurnPlayerId(room);
+  if (room.roundMinutes === null) {
+    openClues(io, room);
+    return;
+  }
+  room.phase = 'role_reveal';
+  room.currentTurnPlayerId = null;
   emitRoomState(io, room);
+}
+
+// Continúa la partida sin esperar a los jugadores desconectados
+function advanceIfReady(io: IoServer, room: InternalRoom): void {
+  if (room.status !== 'playing') return;
+  const present = getAlivePlayers(room).filter((p) => p.isConnected);
+  if (present.length === 0) return;
+
+  if (room.phase === 'role_reveal') {
+    if (present.every((p) => room.seenCards.has(p.playerId))) openClues(io, room);
+  } else if (room.phase === 'clues') {
+    const current = room.players.get(room.currentTurnPlayerId ?? -1);
+    if (current?.isConnected) return;
+    room.currentTurnPlayerId = computeNextTurnPlayerId(room);
+    if (room.currentTurnPlayerId === null) openVoting(room);
+    emitRoomState(io, room);
+  } else if (room.phase === 'voting') {
+    if (
+      room.roundVotesSubmitted.size > 0 &&
+      present.every((p) => room.roundVotesSubmitted.has(p.playerId))
+    ) {
+      resolveVotes(io, room);
+    }
+  }
+}
+
+function resolveVotes(io: IoServer, room: InternalRoom): void {
+  if (!room.gameId) return;
+  clearRoundTimer(room);
+
+  // Tally votes for current round
+  const counts = new Map<number, number>();
+  const roundVoteDetails: RoundResultPayload['votes'] = [];
+
+  for (const [voterId, targId] of room.roundVotesSubmitted.entries()) {
+    const vPlayer = room.players.get(voterId);
+    const tPlayer = room.players.get(targId);
+    if (vPlayer && tPlayer) {
+      roundVoteDetails.push({
+        voterId,
+        voterName: vPlayer.name,
+        targetId: targId,
+        targetName: tPlayer.name
+      });
+      counts.set(targId, (counts.get(targId) || 0) + 1);
+    }
+  }
+
+  const tally = Array.from(counts.entries())
+    .map(([pid, count]) => ({
+      playerId: pid,
+      playerName: room.players.get(pid)?.name || 'Jugador',
+      count
+    }))
+    .sort((a, b) => b.count - a.count);
+
+  const topCount = tally.length > 0 ? tally[0].count : 0;
+  const topCandidates = tally.filter((t) => t.count === topCount);
+  const isTie = topCandidates.length !== 1;
+
+  let eliminatedPlayer: RoundResultPayload['eliminatedPlayer'] = null;
+  let awaitingMrWhiteGuess = false;
+  let message = '';
+
+  if (isTie) {
+    message = '¡Empate en la votación! Nadie fue expulsado en esta ronda.';
+  } else {
+    const elimTarget = room.players.get(topCandidates[0].playerId)!;
+    elimTarget.isEliminated = true;
+    elimTarget.eliminatedRound = room.currentRound;
+    markPlayerEliminatedInDb(room.gameId, elimTarget.playerId, room.currentRound);
+
+    eliminatedPlayer = {
+      playerId: elimTarget.playerId,
+      playerName: elimTarget.name,
+      role: elimTarget.role
+    };
+
+    const roleLabel =
+      elimTarget.role === 'impostor'
+        ? 'IMPOSTOR'
+        : elimTarget.role === 'mr_white'
+        ? 'SR. BLANCO'
+        : 'CIVIL';
+
+    if (elimTarget.role === 'mr_white') {
+      awaitingMrWhiteGuess = true;
+      room.phase = 'mr_white_guess';
+      room.pendingMrWhitePlayerId = elimTarget.playerId;
+      message = `¡${elimTarget.name} fue descubierto y era SR. BLANCO! Tiene una oportunidad de adivinar la palabra secreta para robar la victoria.`;
+    } else {
+      message = `${elimTarget.name} fue expulsado por la mayoría. Su rol era: ${roleLabel}.`;
+    }
+  }
+
+  const roundResult: RoundResultPayload = {
+    roundNumber: room.currentRound,
+    votes: roundVoteDetails,
+    tally,
+    isTie,
+    eliminatedPlayer,
+    awaitingMrWhiteGuess,
+    message
+  };
+
+  room.lastRoundResult = roundResult;
+  io.to(room.roomCode).emit('game:round_result', roundResult);
+
+  if (awaitingMrWhiteGuess) {
+    emitRoomState(io, room);
+  } else {
+    evaluateGameEndOrContinue(io, room);
+  }
 }
 
 export function setupSocketServer(
@@ -363,8 +522,12 @@ export function setupSocketServer(
           impostorCount: Math.max(1, Math.min(Number(payload.impostorCount) || 1, 3)),
           hasMrWhite: Boolean(payload.hasMrWhite),
           impostorHint: payload.impostorHint !== false,
-          totalRounds: Math.max(1, Math.min(Number(payload.totalRounds) || 3, 8)),
+          totalRounds: Math.max(1, Math.min(Number(payload.totalRounds) || 3, 10)),
           currentRound: 0,
+          roundMinutes: parseRoundMinutes(payload.roundMinutes),
+          roundEndsAt: null,
+          roundTimer: null,
+          seenCards: new Set(),
           turnOrder: [],
           currentTurnPlayerId: null,
           pendingMrWhitePlayerId: null,
@@ -572,7 +735,10 @@ export function setupSocketServer(
       room.impostorCount = Math.max(1, Math.min(Number(payload.impostorCount) || 1, 3));
       room.hasMrWhite = Boolean(payload.hasMrWhite);
       room.impostorHint = payload.impostorHint ?? room.impostorHint;
-      room.totalRounds = Math.max(1, Math.min(Number(payload.totalRounds) || 3, 8));
+      if (payload.roundMinutes !== undefined) {
+        room.roundMinutes = parseRoundMinutes(payload.roundMinutes);
+      }
+      room.totalRounds = Math.max(1, Math.min(Number(payload.totalRounds) || 3, 10));
 
       emitRoomState(io, room);
       callback({ ok: true });
@@ -648,7 +814,6 @@ export function setupSocketServer(
 
         room.gameId = gameId;
         room.status = 'playing';
-        room.phase = 'clues';
         room.categoryName = picked.categoryName;
         room.secretWordId = picked.wordId;
         room.secretWord = picked.word;
@@ -659,13 +824,9 @@ export function setupSocketServer(
         room.turnOrder = turnOrder;
         room.clues = [];
         room.allVotes = [];
-        room.roundCluesSubmitted.clear();
-        room.roundVotesSubmitted.clear();
-        room.lastRoundResult = null;
         room.winnerSide = null;
         room.finishSummary = null;
         room.pendingMrWhitePlayerId = null;
-        room.currentTurnPlayerId = computeNextTurnPlayerId(room);
 
         // Emit private role_secret ONLY to each individual player's socket
         for (const p of room.players.values()) {
@@ -674,7 +835,7 @@ export function setupSocketServer(
           }
         }
 
-        emitRoomState(io, room);
+        beginRound(io, room);
         callback({ ok: true });
       } catch (err: any) {
         callback({ ok: false, error: err.message || 'No se pudo iniciar la partida' });
@@ -726,11 +887,8 @@ export function setupSocketServer(
         const nextPlayerId = computeNextTurnPlayerId(room);
         room.currentTurnPlayerId = nextPlayerId;
 
-        if (nextPlayerId === null) {
-          // All alive players gave their clues for this round -> move to voting
-          room.phase = 'voting';
-          room.roundVotesSubmitted.clear();
-        }
+        // All connected alive players gave their clues -> move to voting
+        if (nextPlayerId === null) openVoting(room);
 
         emitRoomState(io, room);
         callback({ ok: true });
@@ -781,7 +939,7 @@ export function setupSocketServer(
         room.allVotes.push(savedVote);
         room.roundVotesSubmitted.set(voter.playerId, target.playerId);
 
-        const alivePlayers = getAlivePlayers(room);
+        const alivePlayers = getAlivePlayers(room).filter((p) => p.isConnected);
         const allVoted = alivePlayers.every((p) => room.roundVotesSubmitted.has(p.playerId));
 
         if (!allVoted) {
@@ -790,90 +948,7 @@ export function setupSocketServer(
           return;
         }
 
-        // Tally votes for current round
-        const counts = new Map<number, number>();
-        const roundVoteDetails: RoundResultPayload['votes'] = [];
-
-        for (const [voterId, targId] of room.roundVotesSubmitted.entries()) {
-          const vPlayer = room.players.get(voterId);
-          const tPlayer = room.players.get(targId);
-          if (vPlayer && tPlayer) {
-            roundVoteDetails.push({
-              voterId,
-              voterName: vPlayer.name,
-              targetId: targId,
-              targetName: tPlayer.name
-            });
-            counts.set(targId, (counts.get(targId) || 0) + 1);
-          }
-        }
-
-        const tally = Array.from(counts.entries())
-          .map(([pid, count]) => ({
-            playerId: pid,
-            playerName: room.players.get(pid)?.name || 'Jugador',
-            count
-          }))
-          .sort((a, b) => b.count - a.count);
-
-        const topCount = tally.length > 0 ? tally[0].count : 0;
-        const topCandidates = tally.filter((t) => t.count === topCount);
-        const isTie = topCandidates.length !== 1;
-
-        let eliminatedPlayer: RoundResultPayload['eliminatedPlayer'] = null;
-        let awaitingMrWhiteGuess = false;
-        let message = '';
-
-        if (isTie) {
-          message = '¡Empate en la votación! Nadie fue expulsado en esta ronda.';
-        } else {
-          const elimTarget = room.players.get(topCandidates[0].playerId)!;
-          elimTarget.isEliminated = true;
-          elimTarget.eliminatedRound = room.currentRound;
-          markPlayerEliminatedInDb(room.gameId, elimTarget.playerId, room.currentRound);
-
-          eliminatedPlayer = {
-            playerId: elimTarget.playerId,
-            playerName: elimTarget.name,
-            role: elimTarget.role
-          };
-
-          const roleLabel =
-            elimTarget.role === 'impostor'
-              ? 'IMPOSTOR'
-              : elimTarget.role === 'mr_white'
-              ? 'SR. BLANCO'
-              : 'CIVIL';
-
-          if (elimTarget.role === 'mr_white') {
-            awaitingMrWhiteGuess = true;
-            room.phase = 'mr_white_guess';
-            room.pendingMrWhitePlayerId = elimTarget.playerId;
-            message = `¡${elimTarget.name} fue descubierto y era SR. BLANCO! Tiene una oportunidad de adivinar la palabra secreta para robar la victoria.`;
-          } else {
-            message = `${elimTarget.name} fue expulsado por la mayoría. Su rol era: ${roleLabel}.`;
-          }
-        }
-
-        const roundResult: RoundResultPayload = {
-          roundNumber: room.currentRound,
-          votes: roundVoteDetails,
-          tally,
-          isTie,
-          eliminatedPlayer,
-          awaitingMrWhiteGuess,
-          message
-        };
-
-        room.lastRoundResult = roundResult;
-        io.to(room.roomCode).emit('game:round_result', roundResult);
-
-        if (awaitingMrWhiteGuess) {
-          emitRoomState(io, room);
-        } else {
-          evaluateGameEndOrContinue(io, room);
-        }
-
+        resolveVotes(io, room);
         callback({ ok: true });
       } catch (err: any) {
         callback({ ok: false, error: err.message || 'Error al procesar el voto' });
@@ -939,7 +1014,8 @@ export function setupSocketServer(
         return;
       }
 
-      startNextRound(io, room);
+      room.currentRound += 1;
+      beginRound(io, room);
       callback({ ok: true });
     });
 
@@ -959,6 +1035,8 @@ export function setupSocketServer(
         return;
       }
 
+      clearRoundTimer(room);
+      room.seenCards.clear();
       room.gameId = null;
       room.status = 'lobby';
       room.phase = 'lobby';
@@ -987,8 +1065,18 @@ export function setupSocketServer(
       callback({ ok: true });
     });
 
-    // Handle disconnect
-    socket.on('disconnect', () => {
+    socket.on('game:card_seen', ({ roomCode }) => {
+      const room = rooms.get((roomCode || '').toUpperCase());
+      const mapping = socketToRoom.get(socket.id);
+      if (!room || !mapping || mapping.roomCode !== room.roomCode) return;
+      if (room.phase !== 'role_reveal') return;
+      room.seenCards.add(mapping.playerId);
+      emitRoomState(io, room);
+      advanceIfReady(io, room);
+    });
+
+    // Salir de la sala o perder la conexión
+    const handleDeparture = () => {
       const mapping = socketToRoom.get(socket.id);
       if (!mapping) return;
       socketToRoom.delete(socket.id);
@@ -1016,6 +1104,14 @@ export function setupSocketServer(
       }
 
       emitRoomState(io, room);
+      advanceIfReady(io, room);
+    };
+
+    socket.on('disconnect', handleDeparture);
+    socket.on('room:leave', () => {
+      const mapping = socketToRoom.get(socket.id);
+      if (mapping) socket.leave(mapping.roomCode);
+      handleDeparture();
     });
   });
 }

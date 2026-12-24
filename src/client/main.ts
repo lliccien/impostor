@@ -51,6 +51,7 @@ interface LocalPlayState {
   lastRoundTie: boolean;
   lastRoundTally: { name: string; count: number }[];
   winnerReason: string;
+  deadline: number | null; // fin del reloj de la ronda
 }
 
 interface StoredOnlineSession {
@@ -102,6 +103,7 @@ let localImpostorCount = 1;
 let localHasMrWhite = false;
 let localTotalRounds = 3;
 let localImpostorHint = true;
+let localRoundMinutes: number | null = 3;
 let localPlayState: LocalPlayState | null = null;
 
 // Online mode state
@@ -113,6 +115,19 @@ let myRoleSecret: RoleSecretPayload | null = null;
 let isOnlineRoleCardRevealed = false;
 let onlineFinishedSummary: GameFinishedPayload | null = null;
 let prefillJoinCode = '';
+let onlineDeadline: number | null = null;
+let lastRevealKey = '';
+
+function setRoomState(state: PublicRoomState): void {
+  onlineRoomState = state;
+  onlineDeadline = state.timeLeftMs === null ? null : Date.now() + state.timeLeftMs;
+  // Cada ronda con reloj vuelve a ocultar la tarjeta
+  const key = `${state.gameId}:${state.currentRound}`;
+  if (state.phase === 'role_reveal' && key !== lastRevealKey) {
+    lastRevealKey = key;
+    isOnlineRoleCardRevealed = false;
+  }
+}
 
 // DOM references
 const appRoot = document.getElementById('app-root') as HTMLElement;
@@ -150,6 +165,52 @@ function roleBadgeHtml(role: PlayerRole): string {
 function hintHtml(hint: string | null): string {
   return hint ? `<p style="margin-top: 6px;">💡 Pista: <strong>${escapeHtml(hint)}</strong></p>` : '';
 }
+
+function formatClock(deadline: number): string {
+  const secs = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+  if (secs === 0) return '⏰ Tiempo agotado';
+  return `⏱️ ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+}
+
+function clockHtml(deadline: number | null): string {
+  if (deadline === null) return '';
+  return `<div class="secret-word-value round-clock" data-deadline="${deadline}" style="text-align: center; margin-bottom: 12px;">${formatClock(
+    deadline
+  )}</div>`;
+}
+
+function roundOptionsHtml(selected: number): string {
+  return Array.from({ length: 10 }, (_, i) => i + 1)
+    .map(
+      (r) =>
+        `<option value="${r}" ${selected === r ? 'selected' : ''}>${r} ronda${r > 1 ? 's' : ''}</option>`
+    )
+    .join('');
+}
+
+function minuteOptionsHtml(selected: number | null): string {
+  const options = Array.from({ length: 15 }, (_, i) => i + 1).map(
+    (m) =>
+      `<option value="${m}" ${selected === m ? 'selected' : ''}>${m} minuto${m > 1 ? 's' : ''}</option>`
+  );
+  return `<option value="" ${selected === null ? 'selected' : ''}>Sin límite</option>${options.join('')}`;
+}
+
+// Actualiza el reloj sin redibujar la vista, para no borrar lo que se escribe
+setInterval(() => {
+  document.querySelectorAll<HTMLElement>('.round-clock').forEach((el) => {
+    el.textContent = formatClock(Number(el.dataset.deadline));
+  });
+
+  const st = localPlayState;
+  if (st && st.phase === 'clues' && st.deadline !== null && Date.now() >= st.deadline) {
+    st.phase = 'voting';
+    st.votingIndex = 0;
+    st.currentRoundVotes = [];
+    showToast('⏰ Tiempo agotado. ¡A votar!', 'warning');
+    if (currentTab === 'home' && homeSubView === 'local_play') render();
+  }
+}, 250);
 
 function winnerLabel(winner: WinnerSide): string {
   if (winner === 'civils') return '🎉 ¡Ganan los Civiles!';
@@ -210,7 +271,7 @@ socket.on('connect', () => {
       { roomCode: stored.roomCode, sessionToken: stored.sessionToken },
       (res) => {
         if (res.ok && res.state && res.playerId) {
-          onlineRoomState = res.state;
+          setRoomState(res.state);
           myOnlinePlayerId = res.playerId;
           myOnlinePlayerName = res.playerName || stored.playerName;
           currentTab = 'home';
@@ -225,7 +286,7 @@ socket.on('connect', () => {
 });
 
 socket.on('room:state', (state) => {
-  onlineRoomState = state;
+  setRoomState(state);
   if (state.status === 'lobby') {
     myRoleSecret = null;
     onlineFinishedSummary = null;
@@ -540,12 +601,14 @@ function renderLocalSetupView(): void {
         <div class="form-group">
           <label for="local-rounds">Rondas máximas</label>
           <select id="local-rounds">
-            ${[2, 3, 4, 5]
-              .map(
-                (r) =>
-                  `<option value="${r}" ${localTotalRounds === r ? 'selected' : ''}>${r} rondas</option>`
-              )
-              .join('')}
+            ${roundOptionsHtml(localTotalRounds)}
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="local-minutes">Tiempo por ronda</label>
+          <select id="local-minutes">
+            ${minuteOptionsHtml(localRoundMinutes)}
           </select>
         </div>
       </div>
@@ -627,6 +690,11 @@ function renderLocalSetupView(): void {
     localTotalRounds = Number((e.target as HTMLSelectElement).value) || 3;
   });
 
+  document.getElementById('local-minutes')?.addEventListener('change', (e) => {
+    const val = (e.target as HTMLSelectElement).value;
+    localRoundMinutes = val ? Number(val) : null;
+  });
+
   document.getElementById('local-mrwhite')?.addEventListener('change', (e) => {
     localHasMrWhite = (e.target as HTMLInputElement).checked;
   });
@@ -664,7 +732,8 @@ function renderLocalSetupView(): void {
         lastEliminated: null,
         lastRoundTie: false,
         lastRoundTally: [],
-        winnerReason: ''
+        winnerReason: '',
+        deadline: null
       };
 
       homeSubView = 'local_play';
@@ -691,10 +760,10 @@ function renderLocalPlayView(): void {
 
   // 1. Pass device transition screen
   if (st.phase === 'pass_device') {
-    const currentPlayer = session.players[st.revealIndex];
+    const currentPlayer = getLocalAlivePlayers(st)[st.revealIndex];
     appRoot.innerHTML = `
       <section class="card" style="text-align: center; padding: 36px 22px;">
-        <span class="badge badge-neutral">Jugador ${st.revealIndex + 1} de ${session.players.length}</span>
+        <span class="badge badge-neutral">Jugador ${st.revealIndex + 1} de ${getLocalAlivePlayers(st).length}</span>
         <div style="font-size: 3rem; margin: 14px 0;">🤳</div>
         <h2 class="section-title">Pasa el dispositivo a <span style="color: #818cf8;">${escapeHtml(
           currentPlayer.name
@@ -717,8 +786,8 @@ function renderLocalPlayView(): void {
 
   // 2. Reveal Role Card screen
   if (st.phase === 'reveal_role') {
-    const currentPlayer = session.players[st.revealIndex];
-    const isLast = st.revealIndex === session.players.length - 1;
+    const currentPlayer = getLocalAlivePlayers(st)[st.revealIndex];
+    const isLast = st.revealIndex === getLocalAlivePlayers(st).length - 1;
 
     let secretDetailsHtml = '';
     if (currentPlayer.role === 'civil') {
@@ -770,7 +839,7 @@ function renderLocalPlayView(): void {
         <button class="btn btn-primary btn-block" id="btn-local-hide-and-next" style="max-width: 440px;">
           🙈 ${
             isLast
-              ? 'Ocultar rol y comenzar Ronda 1 de Pistas'
+              ? `Ocultar rol y comenzar Ronda ${st.currentRound} de Pistas`
               : `Ocultar rol y pasar al siguiente jugador`
           }
         </button>
@@ -781,6 +850,7 @@ function renderLocalPlayView(): void {
       if (isLast) {
         st.phase = 'clues';
         st.turnIndex = 0;
+        st.deadline = localRoundMinutes === null ? null : Date.now() + localRoundMinutes * 60_000;
       } else {
         st.revealIndex += 1;
         st.phase = 'pass_device';
@@ -807,6 +877,8 @@ function renderLocalPlayView(): void {
           </div>
           <button class="btn btn-secondary btn-sm" id="btn-skip-to-voting">Ir directo a Votación →</button>
         </div>
+
+        ${clockHtml(st.deadline)}
 
         <div class="card" style="background: var(--bg-secondary); margin-bottom: 16px;">
           <p style="font-size: 0.85rem; color: var(--text-muted);">Turno de dar pista (${
@@ -866,6 +938,7 @@ function renderLocalPlayView(): void {
           })
         });
         st.clues.push(saved);
+        if (st.phase !== 'clues') return; // el tiempo se agotó mientras se guardaba
 
         if (st.turnIndex + 1 >= alivePlayers.length) {
           st.phase = 'voting';
@@ -900,6 +973,8 @@ function renderLocalPlayView(): void {
             <p class="section-desc">Selecciona a quién quieres expulsar como sospechoso de ser Impostor.</p>
           </div>
         </div>
+
+        ${clockHtml(st.deadline)}
 
         <div class="players-grid">
           ${alivePlayers
@@ -943,6 +1018,7 @@ function renderLocalPlayView(): void {
             }
           );
           st.votes.push(...savedVotes);
+          st.deadline = null;
 
           // Tally votes
           const counts = new Map<number, number>();
@@ -1141,7 +1217,12 @@ function renderLocalPlayView(): void {
       } else {
         st.currentRound += 1;
         st.turnIndex = 0;
-        st.phase = 'clues';
+        if (localRoundMinutes === null) {
+          st.phase = 'clues';
+        } else {
+          st.revealIndex = 0;
+          st.phase = 'pass_device';
+        }
         render();
       }
     });
@@ -1252,10 +1333,14 @@ function renderOnlineCreateView(): void {
           <div class="form-group">
             <label for="online-rounds">Rondas máximas</label>
             <select id="online-rounds">
-              <option value="2">2 rondas</option>
-              <option value="3" selected>3 rondas</option>
-              <option value="4">4 rondas</option>
-              <option value="5">5 rondas</option>
+              ${roundOptionsHtml(3)}
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="online-minutes">Tiempo por ronda</label>
+            <select id="online-minutes">
+              ${minuteOptionsHtml(3)}
             </select>
           </div>
         </div>
@@ -1298,6 +1383,8 @@ function renderOnlineCreateView(): void {
 
     const impostorHint = (document.getElementById('online-hint') as HTMLInputElement).checked;
 
+    const minutesVal = (document.getElementById('online-minutes') as HTMLSelectElement).value;
+
     socket.emit(
       'room:create',
       {
@@ -1306,14 +1393,15 @@ function renderOnlineCreateView(): void {
         impostorCount,
         hasMrWhite,
         impostorHint,
-        totalRounds
+        totalRounds,
+        roundMinutes: minutesVal ? Number(minutesVal) : null
       },
       (res) => {
         if (!res.ok || !res.state || !res.roomCode || !res.playerId || !res.sessionToken) {
           showToast(res.error || 'No se pudo crear la sala', 'warning');
           return;
         }
-        onlineRoomState = res.state;
+        setRoomState(res.state);
         myOnlinePlayerId = res.playerId;
         myOnlinePlayerName = res.playerName || hostName;
         myRoleSecret = null;
@@ -1385,7 +1473,7 @@ function renderOnlineJoinView(): void {
         showToast(res.error || 'No se pudo entrar a la sala', 'warning');
         return;
       }
-      onlineRoomState = res.state;
+      setRoomState(res.state);
       myOnlinePlayerId = res.playerId;
       myOnlinePlayerName = res.playerName || playerName;
       saveOnlineSession({
@@ -1505,6 +1593,8 @@ function renderOnlineRoomView(): void {
       state.impostorCount
     } Impostor(es) ${state.hasMrWhite ? '+ Sr. Blanco' : ''} · ${
       state.impostorHint ? 'Con pista' : 'Sin pista'
+    } · ${state.totalRounds} ronda(s) · ${
+      state.roundMinutes === null ? 'Sin límite' : `${state.roundMinutes} min`
     }</span>
         </div>
 
@@ -1569,7 +1659,18 @@ function renderOnlineRoomView(): void {
 
   let phaseActionHtml = '';
 
-  if (state.phase === 'clues') {
+  if (state.phase === 'role_reveal') {
+    const expected = alivePlayers.filter((p) => p.isConnected);
+    phaseActionHtml = `
+      <div class="card" style="background: var(--bg-secondary); margin-bottom: 16px; text-align: center;">
+        <span class="badge badge-neutral">Ronda ${state.currentRound} de ${state.totalRounds}</span>
+        <h3 style="margin: 8px 0;">👀 Abre tu tarjeta para ver tu palabra</h3>
+        <p class="section-desc" style="margin-bottom: 0;">
+          ${expected.filter((p) => p.hasSeenCard).length} de ${expected.length} ya la vieron. El reloj arranca con el último.
+        </p>
+      </div>
+    `;
+  } else if (state.phase === 'clues') {
     phaseActionHtml = `
       <div class="card" style="background: var(--bg-secondary); margin-bottom: 16px;">
         <div class="section-header" style="margin-bottom: 8px;">
@@ -1727,6 +1828,8 @@ function renderOnlineRoomView(): void {
 
       ${renderPrivateRoleBannerHtml()}
 
+      ${clockHtml(onlineDeadline)}
+
       ${phaseActionHtml}
 
       <div class="form-row">
@@ -1802,6 +1905,9 @@ function renderOnlineRoomView(): void {
 
   document.getElementById('btn-toggle-secret-card')?.addEventListener('click', () => {
     isOnlineRoleCardRevealed = !isOnlineRoleCardRevealed;
+    if (isOnlineRoleCardRevealed && state.phase === 'role_reveal') {
+      socket.emit('game:card_seen', { roomCode: state.roomCode });
+    }
     render();
   });
 
@@ -1871,6 +1977,7 @@ function bindRoomBannerButtons(roomCode: string, shareUrl: string): void {
   });
 
   document.getElementById('btn-leave-room')?.addEventListener('click', () => {
+    socket.emit('room:leave');
     clearStoredOnlineSession();
     onlineRoomState = null;
     myOnlinePlayerId = null;

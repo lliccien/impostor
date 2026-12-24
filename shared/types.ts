@@ -61,6 +61,7 @@ export interface PublicRoomPlayer {
   eliminatedRound: number | null;
   hasSubmittedClue: boolean;
   hasVoted: boolean;
+  hasSeenCard: boolean;
   // Revealed only when the game is finished or the player is eliminated:
   revealedRole?: PlayerRole;
   won?: boolean;
@@ -77,6 +78,8 @@ export interface PublicRoomState {
   hasMrWhite: boolean;
   impostorHint: boolean;
   totalRounds: number;
+  roundMinutes: number | null; // null: sin límite
+  timeLeftMs: number | null; // null: reloj detenido
   currentRound: number;
   currentTurnPlayerId: number | null;
   pendingMrWhitePlayerId: number | null;
@@ -152,6 +155,7 @@ export interface RoomCreatePayload {
   hasMrWhite: boolean;
   impostorHint?: boolean; // default true
   totalRounds: number;
+  roundMinutes?: number | null; // default 3, null: sin límite
   sessionToken?: string;
 }
 
@@ -199,10 +203,13 @@ export interface ClientToServerEvents {
       hasMrWhite: boolean;
       impostorHint?: boolean;
       totalRounds: number;
+      roundMinutes?: number | null;
     },
     callback: (res: BasicAckResponse) => void
   ) => void;
   'game:start': (payload: { roomCode: string }, callback: (res: BasicAckResponse) => void) => void;
+  'game:card_seen': (payload: { roomCode: string }) => void;
+  'room:leave': () => void;
   'game:submit_clue': (
     payload: { roomCode: string; clueText: string },
     callback: (res: BasicAckResponse) => void

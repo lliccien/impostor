@@ -10,6 +10,7 @@ Full-stack en TypeScript con Express, Socket.IO, SQLite y Vite.
 - **Modo en línea:** salas en tiempo real (hasta 16 jugadores) con código corto o enlace directo (`/?room=CÓDIGO`). Cada jugador ve su rol desde su propio dispositivo y puede reconectarse.
 - **Rol opcional Sr. Blanco.**
 - **Pista para impostores:** ven una palabra relacionada con la secreta. Viene activada y se puede desactivar al configurar la partida.
+- **Rondas y reloj:** de 1 a 10 rondas, con límite de 1 a 15 minutos por ronda (3 por defecto) o sin límite.
 - **Palabras personalizadas:** gestión de categorías, palabras y jugadores desde la interfaz.
 - **Récords:** ranking, rachas, victorias por rol e historial de las últimas 20 partidas.
 - **Tema claro y oscuro.**
@@ -28,6 +29,8 @@ De inicio se cargan 6 categorías con 100 palabras cada una: Comida, Animales, L
 2. Por turnos, cada uno da una pista relacionada con la palabra.
 3. Se vota a un sospechoso. En caso de empate no se expulsa a nadie.
 4. Se repiten las rondas hasta que un bando gana.
+
+Con límite de tiempo, cada ronda empieza cuando todos los participantes vuelven a ver su palabra. El reloj cubre pistas y votación: si se agota durante las pistas se pasa a votar, y la votación no se corta. En línea, la partida no espera a quien se haya desconectado.
 
 Se permiten hasta 3 impostores, siempre en minoría respecto al total de jugadores.
 
