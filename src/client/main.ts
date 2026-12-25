@@ -1477,6 +1477,83 @@ function renderPrivateRoleBannerHtml(): string {
   `;
 }
 
+// Opciones de la partida que el anfitrión puede cambiar en el lobby
+function lobbyConfigHtml(state: PublicRoomState): string {
+  return `
+    <div id="lobby-config" style="margin-top: 20px;">
+      <div class="form-row">
+        <div class="form-group">
+          <label for="lobby-category">Categoría</label>
+          <select id="lobby-category">
+            <option value="">🎲 Aleatoria</option>
+            ${categories
+              .map(
+                (c) =>
+                  `<option value="${c.id}" ${state.categoryId === c.id ? 'selected' : ''}>${escapeHtml(
+                    c.name
+                  )}</option>`
+              )
+              .join('')}
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="lobby-impostors">Cantidad de Impostores</label>
+          <select id="lobby-impostors">
+            ${[1, 2, 3]
+              .map(
+                (n) =>
+                  `<option value="${n}" ${state.impostorCount === n ? 'selected' : ''}>${n} Impostor${
+                    n > 1 ? 'es' : ''
+                  }</option>`
+              )
+              .join('')}
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="lobby-rounds">Rondas máximas</label>
+          <select id="lobby-rounds">${roundOptionsHtml(state.totalRounds)}</select>
+        </div>
+        <div class="form-group">
+          <label for="lobby-minutes">Tiempo por ronda</label>
+          <select id="lobby-minutes">${minuteOptionsHtml(state.roundMinutes)}</select>
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="checkbox-row">
+          <input type="checkbox" id="lobby-mrwhite" ${state.hasMrWhite ? 'checked' : ''} />
+          <span><strong>Activar Sr. Blanco</strong></span>
+        </label>
+        <label class="checkbox-row">
+          <input type="checkbox" id="lobby-hint" ${state.impostorHint ? 'checked' : ''} />
+          <span><strong>Dar pista a los impostores</strong></span>
+        </label>
+      </div>
+    </div>
+  `;
+}
+
+function bindLobbyConfig(roomCode: string): void {
+  const field = (id: string) => document.getElementById(id) as HTMLInputElement;
+  document.getElementById('lobby-config')?.addEventListener('change', () => {
+    const minutes = field('lobby-minutes').value;
+    socket.emit(
+      'room:update_config',
+      {
+        roomCode,
+        categoryId: Number(field('lobby-category').value) || null,
+        impostorCount: Number(field('lobby-impostors').value),
+        totalRounds: Number(field('lobby-rounds').value),
+        roundMinutes: minutes ? Number(minutes) : null,
+        hasMrWhite: field('lobby-mrwhite').checked,
+        impostorHint: field('lobby-hint').checked
+      },
+      (res) => {
+        if (!res.ok) showToast(res.error || 'No se pudo cambiar la configuración', 'warning');
+      }
+    );
+  });
+}
+
 function renderOnlineRoomView(): void {
   if (!onlineRoomState || !myOnlinePlayerId) {
     homeSubView = 'selector';
@@ -1540,6 +1617,8 @@ function renderOnlineRoomView(): void {
             .join('')}
         </div>
 
+        ${amHost ? lobbyConfigHtml(state) : ''}
+
         ${
           amHost
             ? `<div style="margin-top: 20px;">
@@ -1557,6 +1636,7 @@ function renderOnlineRoomView(): void {
     `;
 
     bindRoomBannerButtons(state.roomCode, shareUrl);
+    bindLobbyConfig(state.roomCode);
 
     document.getElementById('btn-online-start')?.addEventListener('click', () => {
       socket.emit('game:start', { roomCode: state.roomCode }, (res) => {
@@ -1587,7 +1667,11 @@ function renderOnlineRoomView(): void {
         <span class="badge badge-neutral">Ronda ${state.currentRound} de ${state.totalRounds}</span>
         <h3 style="margin: 8px 0;">👀 Abre tu tarjeta para ver tu palabra</h3>
         <p class="section-desc" style="margin-bottom: 0;">
-          ${expected.filter((p) => p.hasSeenCard).length} de ${expected.length} ya la vieron. El reloj arranca con el último.
+          ${expected.filter((p) => p.hasSeenCard).length} de ${expected.length} ya la vieron. ${
+            state.roundMinutes === null
+              ? 'La ronda empieza con el último.'
+              : 'El reloj arranca con el último.'
+          }
         </p>
       </div>
     `;
@@ -1611,6 +1695,11 @@ function renderOnlineRoomView(): void {
                    currentTurnPlayer ? currentTurnPlayer.name : 'jugador'
                  )}</strong>...
                </p>`
+        }
+        ${
+          me?.isEliminated
+            ? ''
+            : `<button type="button" class="btn btn-secondary btn-block" id="btn-call-vote" style="margin-top: 12px;">🗳️ Llamar a votación</button>`
         }
       </div>
     `;
@@ -1853,6 +1942,14 @@ function renderOnlineRoomView(): void {
           showToast(res.error || 'No se pudo registrar tu voto', 'warning');
         }
       });
+    });
+  });
+
+  document.getElementById('btn-call-vote')?.addEventListener('click', () => {
+    socket.emit('game:call_vote', { roomCode: state.roomCode }, (res) => {
+      if (!res.ok) {
+        showToast(res.error || 'No se pudo llamar a votación', 'warning');
+      }
     });
   });
 

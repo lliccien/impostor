@@ -349,17 +349,13 @@ function openClues(io: IoServer, room: InternalRoom): void {
   emitRoomState(io, room);
 }
 
-// Con límite de tiempo, las pistas esperan a que los conectados vean su palabra
+// Las pistas y la votación esperan a que los conectados vean su palabra
 function beginRound(io: IoServer, room: InternalRoom): void {
   clearRoundTimer(room);
   room.seenCards.clear();
   room.roundCluesSubmitted.clear();
   room.roundVotesSubmitted.clear();
   room.lastRoundResult = null;
-  if (room.roundMinutes === null) {
-    openClues(io, room);
-    return;
-  }
   room.phase = 'role_reveal';
   room.currentTurnPlayerId = null;
   emitRoomState(io, room);
@@ -1073,6 +1069,32 @@ export function setupSocketServer(
       room.seenCards.add(mapping.playerId);
       emitRoomState(io, room);
       advanceIfReady(io, room);
+    });
+
+    // Cualquier jugador no expulsado puede abrir la votación sin esperar las pistas
+    socket.on('game:call_vote', ({ roomCode }, callback) => {
+      const room = rooms.get((roomCode || '').toUpperCase());
+      const mapping = socketToRoom.get(socket.id);
+      if (!room || !mapping || mapping.roomCode !== room.roomCode) {
+        callback({ ok: false, error: 'Sala no encontrada' });
+        return;
+      }
+      if (room.status !== 'playing' || room.phase !== 'clues') {
+        callback({ ok: false, error: 'Todavía no se puede llamar a votación' });
+        return;
+      }
+      const player = room.players.get(mapping.playerId);
+      if (!player || player.isEliminated) {
+        callback({ ok: false, error: 'Los jugadores eliminados no pueden llamar a votación' });
+        return;
+      }
+      openVoting(room);
+      emitRoomState(io, room);
+      io.to(room.roomCode).emit('room:notification', {
+        type: 'info',
+        message: `🗳️ ${player.name} llamó a votación`
+      });
+      callback({ ok: true });
     });
 
     // Salir de la sala o perder la conexión

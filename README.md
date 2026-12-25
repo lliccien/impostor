@@ -30,7 +30,7 @@ De inicio se cargan 6 categorías con 100 palabras cada una: Comida, Animales, L
 3. Se vota a un sospechoso. En caso de empate no se expulsa a nadie.
 4. Se repiten las rondas hasta que un bando gana.
 
-Con límite de tiempo, cada ronda empieza cuando todos los participantes vuelven a ver su palabra. El reloj cubre pistas y votación: si se agota durante las pistas se pasa a votar, y la votación no se corta. En línea, la partida no espera a quien se haya desconectado.
+Cada ronda con límite de tiempo, y todas las rondas en línea, empiezan cuando todos los participantes ven su palabra. El reloj cubre pistas y votación: si se agota durante las pistas se pasa a votar, y la votación no se corta. En línea, cualquier jugador no expulsado puede llamar a votación sin esperar las pistas, el anfitrión puede cambiar las opciones desde el lobby y la partida no espera a quien se haya desconectado.
 
 Se permiten hasta 3 impostores, siempre en minoría respecto al total de jugadores.
 

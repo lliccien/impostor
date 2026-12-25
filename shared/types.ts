@@ -210,6 +210,7 @@ export interface ClientToServerEvents {
   'game:start': (payload: { roomCode: string }, callback: (res: BasicAckResponse) => void) => void;
   'game:card_seen': (payload: { roomCode: string }) => void;
   'room:leave': () => void;
+  'game:call_vote': (payload: { roomCode: string }, callback: (res: BasicAckResponse) => void) => void;
   'game:submit_clue': (
     payload: { roomCode: string; clueText: string },
     callback: (res: BasicAckResponse) => void
